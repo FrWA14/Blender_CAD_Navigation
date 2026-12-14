@@ -68,6 +68,7 @@ Les tests pilotent un vrai Blender avec des événements simulés : clics, touch
 | `tests/test_navigation_blender.py` | gestes, outils de la barre d'outils, blocages, options (`HARNESS_IC=1` pour Industry Compatible) |
 | `tests/test_mesures_navigation.py` | mesures comparées à la navigation native : pan 1:1, préférences, vue caméra, quad view |
 | `tests/test_tuto_fantome.py` | rejoue un tutoriel complet de modélisation, avec navigation entre chaque étape |
+| `tests/test_sculpture_rig.py` | sculpture, vue locale, faces masquées, os, courbes, lattice, poils : le pivot de l'orbite est au bon endroit |
 
 ```powershell
 & "C:\Program Files\Blender Foundation\Blender 5.2\blender.exe" --enable-event-simulate --python tests\test_tuto_fantome.py
@@ -77,6 +78,10 @@ Utilise une **copie** de ton dossier de configuration Blender (variable `BLENDER
 
 ## Historique
 
+* **0.4.0** : corrections trouvées en sculptant et en riggant une figurine (10 cas testés, 4 réussis en v0.3, 10 en v0.4)
+  * *Auto Depth* lit la profondeur affichée, comme Blender : l'orbite ne tourne plus autour de faces cachées en sculpture, d'objets hors de la vue locale ou de cages en fil de fer ; les poils et les courbes comptent ;
+  * *Orbit Around Selection* : os choisis (Pose et édition d'armature), points de courbe et de lattice, milieu de l'objet au lieu de son origine ;
+  * sculpture et peinture : l'orbite tourne autour du point travaillé.
 * **0.3.0** : corrections trouvées en rejouant un tutoriel complet
   * pan exact 1:1 (avant : 2,5× trop rapide) ;
   * orbite depuis une vue Face/Dessus : retour en perspective ;
