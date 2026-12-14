@@ -46,11 +46,20 @@
 #     zoome dans le cadre ; avec "Camera to View", la camera est deplacee ;
 #   - quad view : les vues verrouillees ne tournent plus (pan/zoom
 #     synchronises si "Sync" est coche).
+#
+# v0.4.0 (bugs trouves en sculptant et en riggant une figurine) :
+#   - "Auto Depth" lit la profondeur AFFICHEE, comme Blender : l'orbite ne
+#     tourne plus autour de faces cachees en sculpture (H), d'objets hors de
+#     la vue locale, de cages en fil de fer ; les poils et courbes comptent ;
+#   - "Orbit Around Selection" : os choisis (Pose et edition d'armature),
+#     points de courbe et de lattice, milieu de l'objet (et non son origine,
+#     souvent posee aux pieds) ;
+#   - sculpture et peinture : l'orbite tourne autour du point travaille.
 
 bl_info = {
     "name": "FrWA CAD Navigation",
     "author": "FrWA Conception",
-    "version": (0, 3, 0),
+    "version": (0, 4, 0),
     "blender": (4, 2, 0),
     "location": "Vue 3D",
     "description": "Navigation souris type FreeCAD / CATIA (molette=pan, molette+droit=orbite/zoom)",
@@ -110,22 +119,84 @@ def _p():
     return _prefs() or _DefaultPrefs
 
 
+# Modes ou l'on travaille avec une brosse : il n'y a pas de "selection", Blender
+# tourne autour du dernier coup de brosse (valeur non lisible en Python). On
+# prend le point sous la souris, ou a defaut le dernier connu.
+_BRUSH_MODES = {
+    'SCULPT', 'SCULPT_CURVES', 'PAINT_WEIGHT', 'PAINT_VERTEX', 'PAINT_TEXTURE',
+    'PARTICLE',
+}
+_last_brush_point = {}      # nom de l'objet -> dernier point vise en mode brosse
+
+
+def _mean(points):
+    return sum(points, Vector()) / len(points) if points else None
+
+
+def _edit_points(obj):
+    """Points selectionnes (repere local) de l'objet en mode Edition."""
+    data = obj.data
+    if obj.type == 'MESH':
+        import bmesh
+        return [v.co.copy() for v in bmesh.from_edit_mesh(data).verts if v.select]
+    if obj.type == 'ARMATURE':
+        pts = []
+        for b in data.edit_bones:
+            if b.select_head:
+                pts.append(b.head.copy())
+            if b.select_tail:
+                pts.append(b.tail.copy())
+        return pts
+    if obj.type in {'CURVE', 'SURFACE'}:
+        pts = []
+        for s in data.splines:
+            pts += [p.co.copy() for p in s.bezier_points if p.select_control_point]
+            pts += [p.co.to_3d() for p in s.points if p.select]
+        return pts
+    if obj.type == 'LATTICE':
+        return [p.co_deform.copy() for p in data.points if p.select]
+    return []
+
+
+def _selected_pose_heads(obj):
+    """Tetes des os choisis (Blender 5 : pose_bone.select, avant : bone.select)."""
+    out = []
+    for pb in obj.pose.bones:
+        sel = pb.select if hasattr(pb, "select") else pb.bone.select
+        if sel:
+            out.append(obj.matrix_world @ pb.head)
+    return out
+
+
+def _object_center(obj):
+    """Milieu de l'objet : son origine peut etre ailleurs (pieds, sol...)."""
+    try:
+        if obj.type not in {'EMPTY', 'LIGHT', 'CAMERA', 'SPEAKER', 'LIGHT_PROBE'}:
+            box = [Vector(c) for c in obj.bound_box]
+            if any((c - box[0]).length > 1e-9 for c in box):
+                return obj.matrix_world @ (sum(box, Vector()) / 8.0)
+    except Exception:
+        pass
+    return obj.matrix_world.translation.copy()
+
+
 def _selection_center(context):
     """Centre de la selection (comme "Orbit Around Selection" de Blender)."""
     obj = context.edit_object
-    if obj is not None and obj.type == 'MESH':
+    if obj is not None:
         try:
-            import bmesh
-            bm = bmesh.from_edit_mesh(obj.data)
-            cos = [v.co for v in bm.verts if v.select]
-            if cos:
-                return obj.matrix_world @ (sum(cos, Vector()) / len(cos))
+            c = _mean(_edit_points(obj))
+            if c is not None:
+                return obj.matrix_world @ c
         except Exception:
             pass
+    obj = context.active_object
+    if obj is not None and obj.mode == 'POSE':
+        c = _mean(_selected_pose_heads(obj))
+        if c is not None:
+            return c
     sel = getattr(context, "selected_objects", None) or []
-    if sel:
-        return sum((o.matrix_world.translation for o in sel), Vector()) / len(sel)
-    return None
+    return _mean([_object_center(o) for o in sel])
 
 
 class FRWA_OT_cad_navigation(bpy.types.Operator):
@@ -195,13 +266,22 @@ class FRWA_OT_cad_navigation(bpy.types.Operator):
         self.pivot = None
         self.depth_point = None
         if rv3d.view_perspective != 'CAMERA' or self.camera is not None:
-            if inputs.use_mouse_depth_navigate:
-                hit = self._raycast(context, event)
-                if hit is not None:
-                    self.pivot = hit
-                    self.depth_point = hit
-            if inputs.use_rotate_around_active:
-                c = _selection_center(context)
+            brush = context.mode in _BRUSH_MODES
+            around = inputs.use_rotate_around_active
+            hit = None
+            if inputs.use_mouse_depth_navigate or (brush and around):
+                hit = self._depth_under_mouse(context, event)
+            if hit is not None and inputs.use_mouse_depth_navigate:
+                self.pivot = hit
+                self.depth_point = hit
+            if around:
+                if brush:
+                    name = context.active_object.name if context.active_object else ""
+                    if hit is not None:
+                        _last_brush_point[name] = hit.copy()
+                    c = _last_brush_point.get(name)
+                else:
+                    c = _selection_center(context)
                 if c is not None:
                     self.pivot = c
         self.zoom_target = None
@@ -213,17 +293,34 @@ class FRWA_OT_cad_navigation(bpy.types.Operator):
             return sp.camera
         return context.scene.camera
 
-    def _raycast(self, context, event):
-        from bpy_extras.view3d_utils import region_2d_to_origin_3d, region_2d_to_vector_3d
-        co = (event.mouse_x - self.region.x, event.mouse_y - self.region.y)
+    def _depth_under_mouse(self, context, event):
+        """Point de la surface AFFICHEE sous la souris, ou None dans le vide.
+
+        Python ne peut pas lire le tampon de profondeur de la vue ; l'operateur
+        "curseur 3D" le fait, exactement comme l'Auto Depth de Blender (faces
+        cachees, vue locale, fil de fer, poils : tout est juste). On place
+        d'abord le curseur a un endroit connu : dans le vide, Blender garde sa
+        profondeur, ce qui trahit l'absence de surface. Le curseur est remis
+        en place ensuite.
+        """
+        cursor = context.scene.cursor
+        keep = cursor.matrix.copy()
+        rv3d = self.rv3d
+        fwd = rv3d.view_rotation @ Vector((0.0, 0.0, -1.0))
+        eye = rv3d.view_location - fwd * rv3d.view_distance
+        # repere : plus loin que la limite d'affichage, donc jamais une surface
+        far = self.space.clip_end * 2.0
         try:
-            origin = region_2d_to_origin_3d(self.region, self.rv3d, co)
-            vec = region_2d_to_vector_3d(self.region, self.rv3d, co)
-            hit, loc, *_ = context.scene.ray_cast(
-                context.evaluated_depsgraph_get(), origin, vec)
-            return loc.copy() if hit else None
+            cursor.location = eye + fwd * far
+            with context.temp_override(area=self.area, region=self.region):
+                bpy.ops.view3d.cursor3d(
+                    'INVOKE_DEFAULT', use_depth=True, orientation='NONE')
+            hit = cursor.location.copy()
         except Exception:
             return None
+        finally:
+            cursor.matrix = keep
+        return hit if (hit - eye).dot(fwd) < far * 0.75 else None
 
     def _finish(self):
         try:
