@@ -143,7 +143,7 @@ def set_hud_field(name, value):
         issue(f"panneau HUD absent pour regler {name}")
         return
     top = r.y + r.height
-    x, y = 257, top - HUD_FIELD[name]
+    x, y = r.x + r.width * 0.68, top - ui(HUD_FIELD[name])
     yield from move_to(x, y)
     yield from dclick('LEFTMOUSE')
     yield from wait(3)
@@ -302,7 +302,7 @@ def main():
 
     # ---- 2.2 panneau Add Cylinder
     r = hud_region()
-    yield from move_to(r.x + 40, r.y + r.height - 12)
+    yield from move_to(r.x + ui(40), r.y + r.height - ui(12))
     yield from click('LEFTMOUSE')
     yield from wait(6)
     yield from move_to(*center())
@@ -401,7 +401,7 @@ def main():
     yield from move_to(mx, my)
     yield from key('DEL')
     yield from wait(8)
-    yield from move_to(mx + 20, my - 44)       # 1re ligne "Vertices" sous le curseur -> "Faces"
+    yield from move_to(mx + ui(20), my - ui(44))       # 1re ligne "Vertices" sous le curseur -> "Faces"
     yield from wait(3)
     shot("s041_menu_delete")
     yield from click('LEFTMOUSE')

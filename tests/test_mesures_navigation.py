@@ -3,7 +3,7 @@ import sys, os, math
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import bpy
 from mathutils import Vector, Euler
-from bpy_extras.view3d_utils import region_2d_to_location_3d
+from bpy_extras.view3d_utils import region_2d_to_location_3d, region_2d_to_vector_3d, region_2d_to_origin_3d
 from simlib import *
 import simlib
 
@@ -51,6 +51,18 @@ def gesture(kind, dx, dy):
     yield from wait(4)
 
 
+def point_attrape():
+    """Point que le pan doit suivre : avec Auto Depth, la surface sous le curseur."""
+    if not bpy.context.preferences.inputs.use_mouse_depth_navigate:
+        return Vector((0, 0, 50))
+    w, a, r, rv = v3d()
+    xy = (STATE['mx'] - r.x, STATE['my'] - r.y)
+    d = region_2d_to_vector_3d(r, rv, xy)
+    o = region_2d_to_origin_3d(r, rv, xy)
+    ok, p, *_ = bpy.context.scene.ray_cast(bpy.context.evaluated_depsgraph_get(), o, d)
+    return p if ok else Vector((0, 0, 50))
+
+
 def kinds(base):
     out = []
     if HAS_CAD:
@@ -77,7 +89,7 @@ def main():
             reset_view(persp)
             yield from wait(3)
             yield from move_to(*center())
-            p = Vector((0, 0, 50))
+            p = point_attrape()
             s0 = to_win(p)
             yield from gesture(k, 100, 0)
             s1 = to_win(p)

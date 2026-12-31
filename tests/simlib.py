@@ -26,6 +26,11 @@ def check(name, cond, info=""):
     return bool(cond)
 
 
+def ui(px):
+    """Pixels d'interface : suit la preference "Resolution Scale" (1.0 = mesure d'origine)."""
+    return px * bpy.context.preferences.system.ui_scale
+
+
 def win():
     return bpy.context.window_manager.windows[0]
 

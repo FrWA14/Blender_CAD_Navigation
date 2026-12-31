@@ -267,7 +267,7 @@ def _nav_during(start_keys, name, tool=None, prep=None, confirm_cancel="ESC", li
         m1 = modals()
         chk(f"{name}: la vue bouge (pan)", v0[0] != v1[0] or v0[1] != v1[1], f"modals={m1}")
         v0 = view_state()
-        if os.environ.get("HARNESS_V2"):
+        if os.environ.get("HARNESS_V2", "1") != "0":   # 0 = anciens gestes de la v0.1
             x, y = STATE['mx'], STATE['my']
             ev('MIDDLEMOUSE', 'PRESS', shift=True); yield
             yield from move_to(x + 70, y + 30)
